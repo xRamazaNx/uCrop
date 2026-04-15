@@ -7,10 +7,14 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Region;
-import android.os.Build;
 import android.util.AttributeSet;
 import android.view.MotionEvent;
 import android.view.View;
+
+import androidx.annotation.ColorInt;
+import androidx.annotation.IntDef;
+import androidx.annotation.IntRange;
+import androidx.annotation.NonNull;
 
 import com.yalantis.ucrop.R;
 import com.yalantis.ucrop.callback.OverlayViewChangeListener;
@@ -18,11 +22,6 @@ import com.yalantis.ucrop.util.RectUtils;
 
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
-
-import androidx.annotation.ColorInt;
-import androidx.annotation.IntDef;
-import androidx.annotation.IntRange;
-import androidx.annotation.NonNull;
 
 /**
  * Created by Oleksii Shliama (https://github.com/shliama).
@@ -34,7 +33,6 @@ public class OverlayView extends View {
 
     public static final int FREESTYLE_CROP_MODE_DISABLE = 0;
     public static final int FREESTYLE_CROP_MODE_ENABLE = 1;
-    public static final int FREESTYLE_CROP_MODE_ENABLE_WITH_PASS_THROUGH = 2;
 
     public static final boolean DEFAULT_SHOW_CROP_FRAME = true;
     public static final boolean DEFAULT_SHOW_CROP_GRID = true;
@@ -56,18 +54,18 @@ public class OverlayView extends View {
     private boolean mShowCropFrame, mShowCropGrid;
     private boolean mCircleDimmedLayer;
     private int mDimmedColor;
-    private Path mCircularPath = new Path();
-    private Paint mDimmedStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private Paint mCropGridPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private Paint mCropFramePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private Paint mCropFrameCornersPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path mCircularPath = new Path();
+    private final Paint mDimmedStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint mCropGridPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint mCropFramePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint mCropFrameCornersPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     @FreestyleMode
     private int mFreestyleCropMode = DEFAULT_FREESTYLE_CROP_MODE;
     private float mPreviousTouchX = -1, mPreviousTouchY = -1;
     private int mCurrentTouchCornerIndex = -1;
-    private int mTouchPointThreshold;
-    private int mCropRectMinSize;
-    private int mCropRectCornerTouchAreaLineLength;
+    private final int mTouchPointThreshold;
+    private final int mCropRectMinSize;
+    private final int mCropRectCornerTouchAreaLineLength;
 
     private OverlayViewChangeListener mCallback;
 
@@ -89,7 +87,6 @@ public class OverlayView extends View {
 
     public OverlayView(Context context, AttributeSet attrs, int defStyle) {
         super(context, attrs, defStyle);
-        init();
     }
 
     public OverlayViewChangeListener getOverlayViewChangeListener() {
@@ -269,12 +266,6 @@ public class OverlayView extends View {
                 Math.min(mCropViewRect.width(), mCropViewRect.height()) / 2.f, Path.Direction.CW);
     }
 
-    protected void init() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.JELLY_BEAN_MR2) {
-            setLayerType(LAYER_TYPE_SOFTWARE, null);
-        }
-    }
-
     @Override
     protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
         super.onLayout(changed, left, top, right, bottom);
@@ -340,7 +331,8 @@ public class OverlayView extends View {
             }
         }
 
-        if ((event.getAction() & MotionEvent.ACTION_MASK) == MotionEvent.ACTION_UP) {
+        if ((event.getAction() & MotionEvent.ACTION_MASK) == MotionEvent.ACTION_UP
+                || (event.getAction() & MotionEvent.ACTION_MASK) == MotionEvent.ACTION_CANCEL) {
             mPreviousTouchX = -1;
             mPreviousTouchY = -1;
             mCurrentTouchCornerIndex = -1;
@@ -354,18 +346,20 @@ public class OverlayView extends View {
     }
 
     /**
-     * * The order of the corners is:
-     * 0------->1
-     * ^        |
-     * |   4    |
-     * |        v
-     * 3<-------2
+     * * The order of the corners and edges is:
+     * 0----5----1
+     * |         |
+     * 8    4    6
+     * |         |
+     * 3----7----2
+     * <p>
+     * 0-3: corners, 4: move, 5: top edge, 6: right edge, 7: bottom edge, 8: left edge
      */
     private void updateCropViewRect(float touchX, float touchY) {
         mTempRect.set(mCropViewRect);
 
         switch (mCurrentTouchCornerIndex) {
-            // resize rectangle
+            // resize by corner
             case 0:
                 mTempRect.set(touchX, touchY, mCropViewRect.right, mCropViewRect.bottom);
                 break;
@@ -388,6 +382,19 @@ public class OverlayView extends View {
                     postInvalidate();
                 }
                 return;
+            // resize by edge
+            case 5: // top
+                mTempRect.top = touchY;
+                break;
+            case 6: // right
+                mTempRect.right = touchX;
+                break;
+            case 7: // bottom
+                mTempRect.bottom = touchY;
+                break;
+            case 8: // left
+                mTempRect.left = touchX;
+                break;
         }
 
         boolean changeHeight = mTempRect.height() >= mCropRectMinSize;
@@ -417,6 +424,8 @@ public class OverlayView extends View {
     private int getCurrentTouchIndex(float touchX, float touchY) {
         int closestPointIndex = -1;
         double closestPointDistance = mTouchPointThreshold;
+
+        // Check corners (indices 0-3)
         for (int i = 0; i < 8; i += 2) {
             double distanceToCorner = Math.sqrt(Math.pow(touchX - mCropGridCorners[i], 2)
                     + Math.pow(touchY - mCropGridCorners[i + 1], 2));
@@ -426,25 +435,53 @@ public class OverlayView extends View {
             }
         }
 
-        if (mFreestyleCropMode == FREESTYLE_CROP_MODE_ENABLE && closestPointIndex < 0 && mCropViewRect.contains(touchX, touchY)) {
-            return 4;
+        if (closestPointIndex >= 0) {
+            return closestPointIndex;
         }
 
-//        for (int i = 0; i <= 8; i += 2) {
-//
-//            double distanceToCorner;
-//            if (i < 8) { // corners
-//                distanceToCorner = Math.sqrt(Math.pow(touchX - mCropGridCorners[i], 2)
-//                        + Math.pow(touchY - mCropGridCorners[i + 1], 2));
-//            } else { // center
-//                distanceToCorner = Math.sqrt(Math.pow(touchX - mCropGridCenter[0], 2)
-//                        + Math.pow(touchY - mCropGridCenter[1], 2));
-//            }
-//            if (distanceToCorner < closestPointDistance) {
-//                closestPointDistance = distanceToCorner;
-//                closestPointIndex = i / 2;
-//            }
-//        }
+        if (mFreestyleCropMode == FREESTYLE_CROP_MODE_ENABLE) {
+            // Check edges (5=top, 6=right, 7=bottom, 8=left)
+            float midX = mCropViewRect.centerX();
+            float midY = mCropViewRect.centerY();
+
+            double distTop = Math.abs(touchY - mCropViewRect.top);
+            double distBottom = Math.abs(touchY - mCropViewRect.bottom);
+            double distLeft = Math.abs(touchX - mCropViewRect.left);
+            double distRight = Math.abs(touchX - mCropViewRect.right);
+
+            // Touch must be within the edge's span (between the two corners of that edge)
+            boolean withinHorizontalSpan = touchX >= mCropViewRect.left - mTouchPointThreshold
+                    && touchX <= mCropViewRect.right + mTouchPointThreshold;
+            boolean withinVerticalSpan = touchY >= mCropViewRect.top - mTouchPointThreshold
+                    && touchY <= mCropViewRect.bottom + mTouchPointThreshold;
+
+            if (withinHorizontalSpan && distTop < closestPointDistance) {
+                closestPointDistance = distTop;
+                closestPointIndex = 5;
+            }
+            if (withinVerticalSpan && distRight < closestPointDistance) {
+                closestPointDistance = distRight;
+                closestPointIndex = 6;
+            }
+            if (withinHorizontalSpan && distBottom < closestPointDistance) {
+                closestPointDistance = distBottom;
+                closestPointIndex = 7;
+            }
+            if (withinVerticalSpan && distLeft < closestPointDistance) {
+                closestPointDistance = distLeft;
+                closestPointIndex = 8;
+            }
+
+            if (closestPointIndex >= 0) {
+                return closestPointIndex;
+            }
+
+            // Touch inside rect but not near any edge — move
+            if (mCropViewRect.contains(touchX, touchY)) {
+                return 4;
+            }
+        }
+
         return closestPointIndex;
     }
 
@@ -507,6 +544,7 @@ public class OverlayView extends View {
         }
 
         if (mFreestyleCropMode != FREESTYLE_CROP_MODE_DISABLE) {
+            // Draw corner handles
             canvas.save();
 
             mTempRect.set(mCropViewRect);
@@ -520,6 +558,24 @@ public class OverlayView extends View {
             canvas.drawRect(mCropViewRect, mCropFrameCornersPaint);
 
             canvas.restore();
+
+            // Draw edge handles (small lines at midpoints of each side)
+            float halfHandle = mCropRectCornerTouchAreaLineLength;
+            float midX = mCropViewRect.centerX();
+            float midY = mCropViewRect.centerY();
+
+            // top
+            canvas.drawLine(midX - halfHandle, mCropViewRect.top,
+                    midX + halfHandle, mCropViewRect.top, mCropFrameCornersPaint);
+            // bottom
+            canvas.drawLine(midX - halfHandle, mCropViewRect.bottom,
+                    midX + halfHandle, mCropViewRect.bottom, mCropFrameCornersPaint);
+            // left
+            canvas.drawLine(mCropViewRect.left, midY - halfHandle,
+                    mCropViewRect.left, midY + halfHandle, mCropFrameCornersPaint);
+            // right
+            canvas.drawLine(mCropViewRect.right, midY - halfHandle,
+                    mCropViewRect.right, midY + halfHandle, mCropFrameCornersPaint);
         }
     }
 
@@ -580,7 +636,7 @@ public class OverlayView extends View {
 
 
     @Retention(RetentionPolicy.SOURCE)
-    @IntDef({FREESTYLE_CROP_MODE_DISABLE, FREESTYLE_CROP_MODE_ENABLE, FREESTYLE_CROP_MODE_ENABLE_WITH_PASS_THROUGH})
+    @IntDef({FREESTYLE_CROP_MODE_DISABLE, FREESTYLE_CROP_MODE_ENABLE})
     public @interface FreestyleMode {
     }
 

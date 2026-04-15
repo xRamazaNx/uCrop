@@ -5,6 +5,7 @@ import android.content.res.TypedArray;
 import android.graphics.RectF;
 import android.util.AttributeSet;
 import android.view.LayoutInflater;
+import android.view.MotionEvent;
 import android.widget.FrameLayout;
 
 import com.yalantis.ucrop.R;
@@ -17,6 +18,7 @@ public class UCropView extends FrameLayout {
 
     private GestureCropImageView mGestureCropImageView;
     private final OverlayView mViewOverlay;
+    private boolean mIsMultiTouch = false;
 
     public UCropView(Context context, AttributeSet attrs) {
         this(context, attrs, 0);
@@ -51,6 +53,39 @@ public class UCropView extends FrameLayout {
                 mGestureCropImageView.setCropRect(cropRect);
             }
         });
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        if (mViewOverlay.getFreestyleCropMode() != OverlayView.FREESTYLE_CROP_MODE_ENABLE) {
+            return super.dispatchTouchEvent(event);
+        }
+
+        int action = event.getActionMasked();
+
+        if (action == MotionEvent.ACTION_DOWN) {
+            mIsMultiTouch = false;
+        }
+
+        if (event.getPointerCount() > 1 && !mIsMultiTouch) {
+            // Transition from single to multi-touch: cancel overlay, start gesture view
+            mIsMultiTouch = true;
+            MotionEvent cancel = MotionEvent.obtain(event);
+            cancel.setAction(MotionEvent.ACTION_CANCEL);
+            mViewOverlay.dispatchTouchEvent(cancel);
+            cancel.recycle();
+
+            MotionEvent down = MotionEvent.obtain(event);
+            down.setAction(MotionEvent.ACTION_DOWN);
+            mGestureCropImageView.dispatchTouchEvent(down);
+            down.recycle();
+        }
+
+        if (mIsMultiTouch) {
+            return mGestureCropImageView.dispatchTouchEvent(event);
+        }
+
+        return super.dispatchTouchEvent(event);
     }
 
     @Override
